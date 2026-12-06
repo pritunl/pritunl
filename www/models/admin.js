@@ -14,6 +14,7 @@ define([
       'token': null,
       'secret': null,
       'otp_auth': null,
+      'local_otp_auth': null,
       'otp_secret': null,
       'audit': null
     },
