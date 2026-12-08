@@ -41,6 +41,7 @@ define([
       'search_domain': null,
       'otp_auth': null,
       'sso_auth': null,
+      'sso_webauth': null,
       'cipher': null,
       'hash': null,
       'block_outside_dns': null,
