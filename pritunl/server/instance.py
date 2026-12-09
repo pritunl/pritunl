@@ -1698,7 +1698,6 @@ class ServerInstance(object):
             raise
 
         with open(self.wg_private_key_path, 'w') as privatekey_file:
-            os.chmod(self.ovpn_conf_path, 0o600)
             privatekey_file.write(private_key)
 
         self.wg_private_key = private_key.strip()
