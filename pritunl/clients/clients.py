@@ -3195,6 +3195,9 @@ class Clients(object):
         callbacks.remove_client_link_listener(self.instance.id)
         callbacks.remove_firewall_listener(self.instance.id)
 
+        self.call_queue.stop()
+        self.clients_call_queue.stop()
+
         try:
             host.global_servers.remove(self.instance.id)
         except KeyError:
