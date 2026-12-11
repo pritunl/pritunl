@@ -25,6 +25,9 @@ import json
 import math
 import psutil
 import urllib.parse
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import mlkem
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 _null = open(os.devnull, 'w')
 _pending_auth_kid = None
@@ -346,6 +349,52 @@ def generate_secret_lc_len(n):
         if len(x) == n:
             return x
     raise ValueError('Failed to generate secret')
+
+def parse_wg_key(in_str):
+    key = base64.b64decode(filter_base64(in_str) or '', validate=True)
+    if len(key) != WG_KEY_LEN:
+        raise ValueError('Invalid wg key length')
+    return key
+
+def generate_wg_psk_nonce():
+    return base64.b64encode(os.urandom(WG_KEY_LEN)).decode()
+
+def split_lines(in_str):
+    return [in_str[i:i + CONF_LINE_LEN]
+        for i in range(0, len(in_str), CONF_LINE_LEN)]
+
+def derive_kem_box_keys(kem_private_key, kem_ciphertext, box_shared_key,
+        sender_public_key, server_public_key):
+    priv_key = mlkem.MLKEM1024PrivateKey.from_seed_bytes(
+        base64.b64decode(kem_private_key))
+    kem_ciphertext = base64.b64decode(kem_ciphertext, validate=True)
+    kem_shared_key = priv_key.decapsulate(kem_ciphertext)
+
+    hkdf = HKDF(
+        algorithm=hashes.SHA512(),
+        length=64,
+        salt=None,
+        info=KEM_BOX_INFO + kem_ciphertext + sender_public_key + \
+            server_public_key,
+    )
+    keys = hkdf.derive(kem_shared_key + box_shared_key)
+
+    return keys[:32], keys[32:]
+
+def derive_wg_preshared_key(sync_secret, client_nonce, server_nonce,
+        client_public_key, server_public_key):
+    if not sync_secret:
+        raise ValueError('Missing sync secret')
+
+    hkdf = HKDF(
+        algorithm=hashes.SHA512(),
+        length=WG_KEY_LEN,
+        salt=parse_wg_key(client_nonce) + parse_wg_key(server_nonce),
+        info=WG_PSK_INFO + parse_wg_key(client_public_key) + \
+            parse_wg_key(server_public_key),
+    )
+
+    return base64.b64encode(hkdf.derive(sync_secret.encode())).decode()
 
 def generate_random_mac():
     random_digits = [random.choice('0123456789ABCDEF') for _ in range(10)]
