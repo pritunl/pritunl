@@ -26,7 +26,7 @@ class Authorizer(object):
             client_ver, ovpn_ver, device_id, device_name, mac_addr, mac_addrs,
             password, auth_password, auth_token, auth_nonce, auth_timestamp,
             fw_token, sso_token, reauth, callback, auth_token_public_key=None,
-            auth_token_signature=None):
+            auth_token_signature=None, kem=None):
         self.server = svr
         self.user = usr
         self.clients = clients
@@ -101,6 +101,10 @@ class Authorizer(object):
             else:
                 self.password = base64.b64decode(challenge[-1]).decode()
 
+        log_fields = {}
+        if kem is not None:
+            log_fields['kem'] = kem
+
         logger.info(
             'Authenticating user',
             'authorizer',
@@ -108,6 +112,7 @@ class Authorizer(object):
             factors=self.modes,
             mode=mode,
             stage=stage,
+            **log_fields
         )
 
     @property
