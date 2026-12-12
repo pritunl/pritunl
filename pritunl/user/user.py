@@ -1031,6 +1031,10 @@ class User(mongo.MongoObject):
         if svr.pre_connect_msg:
             data['pre_connect_msg'] = svr.pre_connect_msg
 
+        if svr.auth_kem_public_key:
+            data['server_kem_public_key'] = utils.split_lines(
+                svr.auth_kem_public_key)
+
         if include_sync_keys:
             data['sync_token'] = self.sync_token
             data['sync_secret'] = self.sync_secret
@@ -1070,6 +1074,9 @@ class User(mongo.MongoObject):
             conf_hash.update(key_remote.encode())
         conf_hash.update(ciphers[svr.cipher].encode())
         conf_hash.update(HASHES[svr.hash].encode())
+        conf_hash.update(svr.auth_box_public_key.encode())
+        if svr.auth_kem_public_key:
+            conf_hash.update(svr.auth_kem_public_key.encode())
         conf_hash.update(str(svr.tun_mtu).encode())
         conf_hash.update(str(svr.mss_fix).encode())
         conf_hash.update(str(svr.fragment).encode())
