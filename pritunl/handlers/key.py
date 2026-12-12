@@ -30,7 +30,23 @@ import json
 import unicodedata
 import ipaddress
 import nacl.public
+import nacl.secret
 from cryptography.exceptions import InvalidSignature
+
+def _get_key_boxes(svr, priv_key, sender_pub_key, data_kem64):
+    nacl_box = nacl.public.Box(priv_key, sender_pub_key)
+    if not data_kem64:
+        return nacl_box, nacl_box
+
+    recv_key, send_key = utils.derive_kem_box_keys(
+        svr.auth_kem_private_key,
+        data_kem64,
+        nacl_box.shared_key(),
+        bytes(sender_pub_key),
+        bytes(priv_key.public_key),
+    )
+
+    return nacl.secret.SecretBox(recv_key), nacl.secret.SecretBox(send_key)
 
 def _get_key_tar_archive(org_id, user_id):
     org = organization.get_by_id(org_id)
@@ -943,6 +959,7 @@ def key_wg_post(org_id, user_id, server_id):
         return flask.abort(403)
 
     cipher_data64 = flask.request.json.get('data')
+    data_kem64 = flask.request.json.get('data_kem')
     box_nonce64 = flask.request.json.get('nonce')
     public_key64 = flask.request.json.get('public_key')
     signature64 = flask.request.json.get('signature')
@@ -950,8 +967,9 @@ def key_wg_post(org_id, user_id, server_id):
 
     auth_string = '&'.join([
         usr.sync_token, auth_timestamp, auth_nonce, flask.request.method,
-        flask.request.path, cipher_data64, box_nonce64, public_key64,
-        signature64] + ([device_signature64] if device_signature64 else []))
+        flask.request.path, cipher_data64, box_nonce64, public_key64] +
+        ([data_kem64] if data_kem64 else []) + [signature64] +
+        ([device_signature64] if device_signature64 else []))
 
     if len(auth_string) > AUTH_SIG_STRING_MAX_LEN:
         journal.entry(
@@ -998,7 +1016,8 @@ def key_wg_post(org_id, user_id, server_id):
         return flask.abort(429)
 
     data_hash = hashlib.sha512(
-        '&'.join([cipher_data64, box_nonce64, public_key64]).encode(),
+        '&'.join([cipher_data64, box_nonce64, public_key64] +
+        ([data_kem64] if data_kem64 else [])).encode(),
     ).digest()
     try:
         usr.verify_sig(
@@ -1024,7 +1043,8 @@ def key_wg_post(org_id, user_id, server_id):
         base64.b64decode(svr.auth_box_private_key))
 
     cipher_data = base64.b64decode(cipher_data64)
-    nacl_box = nacl.public.Box(priv_key, sender_pub_key)
+    nacl_box, send_box = _get_key_boxes(
+        svr, priv_key, sender_pub_key, data_kem64)
     plaintext = nacl_box.decrypt(cipher_data, box_nonce).decode()
 
     try:
@@ -1112,6 +1132,22 @@ def key_wg_post(org_id, user_id, server_id):
         )
         return flask.abort(417)
 
+    client_wg_psk_nonce = key_data.get('wg_psk_nonce')
+    if client_wg_psk_nonce:
+        try:
+            client_wg_psk_nonce = base64.b64encode(
+                utils.parse_wg_key(client_wg_psk_nonce)).decode()
+        except:
+            journal.entry(
+                journal.USER_WG_FAILURE,
+                usr.journal_data,
+                remote_address=remote_addr,
+                event_long='Preshared key nonce invalid',
+            )
+            return flask.abort(418)
+    else:
+        client_wg_psk_nonce = None
+
     if svr.device_auth:
         if not client_device_key64 or not device_signature64:
             journal.entry(
@@ -1154,8 +1190,7 @@ def key_wg_post(org_id, user_id, server_id):
             }
 
             send_nonce = nacl.utils.random(nacl.public.Box.NONCE_SIZE)
-            nacl_box = nacl.public.Box(priv_key, sender_pub_key)
-            send_cipher_data = nacl_box.encrypt(
+            send_cipher_data = send_box.encrypt(
                 json.dumps(send_data).encode(), send_nonce)
             send_cipher_data = send_cipher_data[nacl.public.Box.NONCE_SIZE:]
 
@@ -1257,6 +1292,7 @@ def key_wg_post(org_id, user_id, server_id):
         user=usr,
         org=org,
         wg_public_key=client_wg_public_key,
+        wg_psk_nonce=client_wg_psk_nonce,
         auth_password=client_auth_password,
         auth_token=client_auth_token,
         auth_token_public_key=client_auth_token_public_key,
@@ -1275,13 +1311,13 @@ def key_wg_post(org_id, user_id, server_id):
         client_public_address6=client_public_address6,
         remote_ip=remote_addr,
         connect_callback=callback,
+        kem=bool(data_kem64),
     )
 
     event.wait()
 
     send_nonce = nacl.utils.random(nacl.public.Box.NONCE_SIZE)
-    nacl_box = nacl.public.Box(priv_key, sender_pub_key)
-    send_cipher_data = nacl_box.encrypt(
+    send_cipher_data = send_box.encrypt(
         json.dumps(send_data).encode(), send_nonce)
     send_cipher_data = send_cipher_data[nacl.public.Box.NONCE_SIZE:]
 
@@ -1399,14 +1435,15 @@ def key_wg_put(org_id, user_id, server_id):
         return flask.abort(403)
 
     cipher_data64 = flask.request.json.get('data')
+    data_kem64 = flask.request.json.get('data_kem')
     box_nonce64 = flask.request.json.get('nonce')
     public_key64 = flask.request.json.get('public_key')
     signature64 = flask.request.json.get('signature')
 
     auth_string = '&'.join([
         usr.sync_token, auth_timestamp, auth_nonce, flask.request.method,
-        flask.request.path, cipher_data64, box_nonce64, public_key64,
-        signature64])
+        flask.request.path, cipher_data64, box_nonce64, public_key64] +
+        ([data_kem64] if data_kem64 else []) + [signature64])
 
     if len(auth_string) > AUTH_SIG_STRING_MAX_LEN or len(auth_nonce) < 8:
         journal.entry(
@@ -1455,7 +1492,8 @@ def key_wg_put(org_id, user_id, server_id):
         base64.b64decode(svr.auth_box_private_key))
 
     cipher_data = base64.b64decode(cipher_data64)
-    nacl_box = nacl.public.Box(priv_key, sender_pub_key)
+    nacl_box, send_box = _get_key_boxes(
+        svr, priv_key, sender_pub_key, data_kem64)
     plaintext = nacl_box.decrypt(cipher_data, box_nonce).decode()
 
     try:
@@ -1535,8 +1573,7 @@ def key_wg_put(org_id, user_id, server_id):
     }
 
     send_nonce = nacl.utils.random(nacl.public.Box.NONCE_SIZE)
-    nacl_box = nacl.public.Box(priv_key, sender_pub_key)
-    send_cipher_data = nacl_box.encrypt(
+    send_cipher_data = send_box.encrypt(
         json.dumps(send_data).encode(), send_nonce)
     send_cipher_data = send_cipher_data[nacl.public.Box.NONCE_SIZE:]
 
@@ -1649,6 +1686,7 @@ def key_ovpn_post(org_id, user_id, server_id):
         return flask.abort(403)
 
     cipher_data64 = flask.request.json.get('data')
+    data_kem64 = flask.request.json.get('data_kem')
     box_nonce64 = flask.request.json.get('nonce')
     public_key64 = flask.request.json.get('public_key')
     signature64 = flask.request.json.get('signature')
@@ -1656,8 +1694,9 @@ def key_ovpn_post(org_id, user_id, server_id):
 
     auth_string = '&'.join([
         usr.sync_token, auth_timestamp, auth_nonce, flask.request.method,
-        flask.request.path, cipher_data64, box_nonce64, public_key64,
-        signature64] + ([device_signature64] if device_signature64 else []))
+        flask.request.path, cipher_data64, box_nonce64, public_key64] +
+        ([data_kem64] if data_kem64 else []) + [signature64] +
+        ([device_signature64] if device_signature64 else []))
 
     if len(auth_string) > AUTH_SIG_STRING_MAX_LEN:
         journal.entry(
@@ -1701,7 +1740,8 @@ def key_ovpn_post(org_id, user_id, server_id):
         return flask.abort(429)
 
     data_hash = hashlib.sha512(
-        '&'.join([cipher_data64, box_nonce64, public_key64]).encode(),
+        '&'.join([cipher_data64, box_nonce64, public_key64] +
+        ([data_kem64] if data_kem64 else [])).encode(),
     ).digest()
     try:
         usr.verify_sig(
@@ -1727,7 +1767,8 @@ def key_ovpn_post(org_id, user_id, server_id):
         base64.b64decode(svr.auth_box_private_key))
 
     cipher_data = base64.b64decode(cipher_data64)
-    nacl_box = nacl.public.Box(priv_key, sender_pub_key)
+    nacl_box, send_box = _get_key_boxes(
+        svr, priv_key, sender_pub_key, data_kem64)
     plaintext = nacl_box.decrypt(cipher_data, box_nonce).decode()
 
     try:
@@ -1830,8 +1871,7 @@ def key_ovpn_post(org_id, user_id, server_id):
             }
 
             send_nonce = nacl.utils.random(nacl.public.Box.NONCE_SIZE)
-            nacl_box = nacl.public.Box(priv_key, sender_pub_key)
-            send_cipher_data = nacl_box.encrypt(
+            send_cipher_data = send_box.encrypt(
                 json.dumps(send_data).encode(), send_nonce)
             send_cipher_data = send_cipher_data[nacl.public.Box.NONCE_SIZE:]
 
@@ -1937,13 +1977,13 @@ def key_ovpn_post(org_id, user_id, server_id):
         client_public_address6=client_public_address6,
         remote_ip=remote_addr,
         connect_callback=callback,
+        kem=bool(data_kem64),
     )
 
     event.wait()
 
     send_nonce = nacl.utils.random(nacl.public.Box.NONCE_SIZE)
-    nacl_box = nacl.public.Box(priv_key, sender_pub_key)
-    send_cipher_data = nacl_box.encrypt(
+    send_cipher_data = send_box.encrypt(
         json.dumps(send_data).encode(), send_nonce)
     send_cipher_data = send_cipher_data[nacl.public.Box.NONCE_SIZE:]
 
@@ -3185,6 +3225,7 @@ def key_ovpn_wait_post(org_id, user_id, server_id):
         return flask.abort(403)
 
     cipher_data64 = flask.request.json.get('data')
+    data_kem64 = flask.request.json.get('data_kem')
     box_nonce64 = flask.request.json.get('nonce')
     public_key64 = flask.request.json.get('public_key')
     signature64 = flask.request.json.get('signature')
@@ -3192,8 +3233,9 @@ def key_ovpn_wait_post(org_id, user_id, server_id):
 
     auth_string = '&'.join([
         usr.sync_token, auth_timestamp, auth_nonce, flask.request.method,
-        flask.request.path, cipher_data64, box_nonce64, public_key64,
-        signature64] + ([device_signature64] if device_signature64 else []))
+        flask.request.path, cipher_data64, box_nonce64, public_key64] +
+        ([data_kem64] if data_kem64 else []) + [signature64] +
+        ([device_signature64] if device_signature64 else []))
 
     if len(auth_string) > AUTH_SIG_STRING_MAX_LEN:
         journal.entry(
@@ -3233,7 +3275,8 @@ def key_ovpn_wait_post(org_id, user_id, server_id):
         return flask.abort(409)
 
     data_hash = hashlib.sha512(
-        '&'.join([cipher_data64, box_nonce64, public_key64]).encode(),
+        '&'.join([cipher_data64, box_nonce64, public_key64] +
+        ([data_kem64] if data_kem64 else [])).encode(),
     ).digest()
     try:
         usr.verify_sig(
@@ -3259,7 +3302,8 @@ def key_ovpn_wait_post(org_id, user_id, server_id):
         base64.b64decode(svr.auth_box_private_key))
 
     cipher_data = base64.b64decode(cipher_data64)
-    nacl_box = nacl.public.Box(priv_key, sender_pub_key)
+    nacl_box, send_box = _get_key_boxes(
+        svr, priv_key, sender_pub_key, data_kem64)
     plaintext = nacl_box.decrypt(cipher_data, box_nonce).decode()
 
     try:
@@ -3363,8 +3407,7 @@ def key_ovpn_wait_post(org_id, user_id, server_id):
             }
 
             send_nonce = nacl.utils.random(nacl.public.Box.NONCE_SIZE)
-            nacl_box = nacl.public.Box(priv_key, sender_pub_key)
-            send_cipher_data = nacl_box.encrypt(
+            send_cipher_data = send_box.encrypt(
                 json.dumps(send_data).encode(), send_nonce)
             send_cipher_data = send_cipher_data[nacl.public.Box.NONCE_SIZE:]
 
@@ -3484,13 +3527,13 @@ def key_ovpn_wait_post(org_id, user_id, server_id):
         client_public_address6=client_public_address6,
         remote_ip=remote_addr,
         connect_callback=callback,
+        kem=bool(data_kem64),
     )
 
     event.wait()
 
     send_nonce = nacl.utils.random(nacl.public.Box.NONCE_SIZE)
-    nacl_box = nacl.public.Box(priv_key, sender_pub_key)
-    send_cipher_data = nacl_box.encrypt(
+    send_cipher_data = send_box.encrypt(
         json.dumps(send_data).encode(), send_nonce)
     send_cipher_data = send_cipher_data[nacl.public.Box.NONCE_SIZE:]
 
@@ -3608,6 +3651,7 @@ def key_wg_wait_post(org_id, user_id, server_id):
         return flask.abort(403)
 
     cipher_data64 = flask.request.json.get('data')
+    data_kem64 = flask.request.json.get('data_kem')
     box_nonce64 = flask.request.json.get('nonce')
     public_key64 = flask.request.json.get('public_key')
     signature64 = flask.request.json.get('signature')
@@ -3615,8 +3659,9 @@ def key_wg_wait_post(org_id, user_id, server_id):
 
     auth_string = '&'.join([
         usr.sync_token, auth_timestamp, auth_nonce, flask.request.method,
-        flask.request.path, cipher_data64, box_nonce64, public_key64,
-        signature64] + ([device_signature64] if device_signature64 else []))
+        flask.request.path, cipher_data64, box_nonce64, public_key64] +
+        ([data_kem64] if data_kem64 else []) + [signature64] +
+        ([device_signature64] if device_signature64 else []))
 
     if len(auth_string) > AUTH_SIG_STRING_MAX_LEN:
         journal.entry(
@@ -3656,7 +3701,8 @@ def key_wg_wait_post(org_id, user_id, server_id):
         return flask.abort(409)
 
     data_hash = hashlib.sha512(
-        '&'.join([cipher_data64, box_nonce64, public_key64]).encode(),
+        '&'.join([cipher_data64, box_nonce64, public_key64] +
+        ([data_kem64] if data_kem64 else [])).encode(),
     ).digest()
     try:
         usr.verify_sig(
@@ -3682,7 +3728,8 @@ def key_wg_wait_post(org_id, user_id, server_id):
         base64.b64decode(svr.auth_box_private_key))
 
     cipher_data = base64.b64decode(cipher_data64)
-    nacl_box = nacl.public.Box(priv_key, sender_pub_key)
+    nacl_box, send_box = _get_key_boxes(
+        svr, priv_key, sender_pub_key, data_kem64)
     plaintext = nacl_box.decrypt(cipher_data, box_nonce).decode()
 
     try:
@@ -3771,6 +3818,22 @@ def key_wg_wait_post(org_id, user_id, server_id):
         )
         return flask.abort(417)
 
+    client_wg_psk_nonce = key_data.get('wg_psk_nonce')
+    if client_wg_psk_nonce:
+        try:
+            client_wg_psk_nonce = base64.b64encode(
+                utils.parse_wg_key(client_wg_psk_nonce)).decode()
+        except:
+            journal.entry(
+                journal.USER_WG_FAILURE,
+                usr.journal_data,
+                remote_address=remote_addr,
+                event_long='Preshared key nonce invalid',
+            )
+            return flask.abort(418)
+    else:
+        client_wg_psk_nonce = None
+
     if svr.device_auth:
         if not client_device_key64 or not device_signature64:
             journal.entry(
@@ -3813,8 +3876,7 @@ def key_wg_wait_post(org_id, user_id, server_id):
             }
 
             send_nonce = nacl.utils.random(nacl.public.Box.NONCE_SIZE)
-            nacl_box = nacl.public.Box(priv_key, sender_pub_key)
-            send_cipher_data = nacl_box.encrypt(
+            send_cipher_data = send_box.encrypt(
                 json.dumps(send_data).encode(), send_nonce)
             send_cipher_data = send_cipher_data[nacl.public.Box.NONCE_SIZE:]
 
@@ -3937,6 +3999,7 @@ def key_wg_wait_post(org_id, user_id, server_id):
         user=usr,
         org=org,
         wg_public_key=client_wg_public_key,
+        wg_psk_nonce=client_wg_psk_nonce,
         auth_password=client_auth_password,
         auth_token=client_auth_token,
         auth_token_public_key=client_auth_token_public_key,
@@ -3955,13 +4018,13 @@ def key_wg_wait_post(org_id, user_id, server_id):
         client_public_address6=client_public_address6,
         remote_ip=remote_addr,
         connect_callback=callback,
+        kem=bool(data_kem64),
     )
 
     event.wait()
 
     send_nonce = nacl.utils.random(nacl.public.Box.NONCE_SIZE)
-    nacl_box = nacl.public.Box(priv_key, sender_pub_key)
-    send_cipher_data = nacl_box.encrypt(
+    send_cipher_data = send_box.encrypt(
         json.dumps(send_data).encode(), send_nonce)
     send_cipher_data = send_cipher_data[nacl.public.Box.NONCE_SIZE:]
 
