@@ -30,6 +30,7 @@ import ipaddress
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import mlkem
 
 dict_fields = [
     'id',
@@ -99,6 +100,8 @@ dict_fields = [
     'auth_private_key',
     'auth_box_public_key',
     'auth_box_private_key',
+    'auth_kem_public_key',
+    'auth_kem_private_key',
 ]
 operation_fields = dict_fields + [
     'hosts',
@@ -187,6 +190,8 @@ class Server(mongo.MongoObject):
         'auth_private_key',
         'auth_box_public_key',
         'auth_box_private_key',
+        'auth_kem_public_key',
+        'auth_kem_private_key',
     }
     fields_default = {
         'wg': False,
@@ -646,8 +651,12 @@ class Server(mongo.MongoObject):
             self.generate_tls_auth_wait()
 
     def generate_auth_key(self):
+        generate_kem = settings.vpn.kem and (
+            not self.auth_kem_public_key or not self.auth_kem_private_key)
+
         if self.auth_public_key and self.auth_private_key and \
-                self.auth_box_public_key and self.auth_box_private_key:
+                self.auth_box_public_key and self.auth_box_private_key and \
+                not generate_kem:
             return False
 
         if not self.auth_public_key or not self.auth_private_key:
@@ -679,14 +688,27 @@ class Server(mongo.MongoObject):
             self.auth_box_private_key = base64.b64encode(
                 bytes(priv_key)).decode()
 
+        if generate_kem:
+            priv_key = mlkem.MLKEM1024PrivateKey.generate()
+
+            self.auth_kem_public_key = base64.b64encode(
+                priv_key.public_key().public_bytes_raw()).decode()
+            self.auth_kem_private_key = base64.b64encode(
+                priv_key.private_bytes_raw()).decode()
+
         return True
 
     def generate_auth_key_commit(self):
         if self.generate_auth_key():
-            self.commit({
+            fields = {
                 'auth_public_key', 'auth_private_key',
                 'auth_box_public_key', 'auth_box_private_key',
-            })
+            }
+
+            if 'auth_kem_public_key' in self.changed:
+                fields |= {'auth_kem_public_key', 'auth_kem_private_key'}
+
+            self.commit(fields)
 
     def get_auth_private_key(self):
         self.generate_auth_key_commit()
@@ -695,6 +717,7 @@ class Server(mongo.MongoObject):
             self.auth_private_key.encode(),
             password=None,
             backend=default_backend(),
+            unsafe_skip_rsa_key_validation=True,
         )
 
         return private_key
