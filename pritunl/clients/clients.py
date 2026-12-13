@@ -1087,7 +1087,8 @@ class Clients(object):
 
     def allow_client_wg(self, user, org, wg_public_key, platform, client_ver,
             ovpn_ver, device_id, device_name, password, mac_addr,
-            client_public_address, client_public_address6, remote_ip):
+            client_public_address, client_public_address6, remote_ip,
+            wg_psk_nonce=None):
         try:
             user_id = user.id
             org_id = org.id
@@ -1224,6 +1225,17 @@ class Clients(object):
             if self.server.ipv6:
                 client_conf['address6'] = virt_address6
 
+            wg_preshared_key = None
+            if wg_psk_nonce:
+                client_conf['psk_nonce'] = utils.generate_wg_psk_nonce()
+                wg_preshared_key = utils.derive_wg_preshared_key(
+                    user.sync_secret,
+                    wg_psk_nonce,
+                    client_conf['psk_nonce'],
+                    wg_public_key,
+                    self.instance.wg_public_key,
+                )
+
             if self.server.debug:
                 self.instance_com.push_output(
                     'Client wg conf %s:' % user_id)
@@ -1231,7 +1243,7 @@ class Clients(object):
 
             self.instance.connect_wg(wg_public_key, virt_address,
                 virt_address6, client_conf['network_links'],
-                client_conf['network_links6'])
+                client_conf['network_links6'], wg_preshared_key)
 
             self.connected(client_id)
         except:
@@ -1596,7 +1608,7 @@ class Clients(object):
             platform, client_ver, ovpn_ver, device_id, device_name, mac_addr,
             mac_addrs, client_public_address, client_public_address6,
             remote_ip, connect_callback, auth_token_public_key=None,
-            auth_token_signature=None):
+            auth_token_signature=None, wg_psk_nonce=None, kem=None):
         response = {
             'sent': False,
             'lock': threading.Lock(),
@@ -1635,6 +1647,7 @@ class Clients(object):
                             user=user,
                             org=org,
                             wg_public_key=wg_public_key,
+                            wg_psk_nonce=wg_psk_nonce,
                             platform=platform,
                             client_ver=client_ver,
                             ovpn_ver=ovpn_ver,
@@ -1701,6 +1714,7 @@ class Clients(object):
                 clients=self,
                 mode='wg',
                 stage='open',
+                kem=kem,
                 remote_ip=remote_ip,
                 platform=platform,
                 client_ver=client_ver,
@@ -1762,7 +1776,7 @@ class Clients(object):
             client_ver, ovpn_ver, device_id, device_name, mac_addr, mac_addrs,
             client_public_address, client_public_address6, remote_ip,
             connect_callback, auth_token_public_key=None,
-            auth_token_signature=None):
+            auth_token_signature=None, kem=None):
         response = {
             'sent': False,
             'lock': threading.Lock(),
@@ -1867,6 +1881,7 @@ class Clients(object):
                 clients=self,
                 mode='ovpn',
                 stage='open',
+                kem=kem,
                 remote_ip=remote_ip,
                 platform=platform,
                 client_ver=client_ver,
