@@ -1698,6 +1698,7 @@ class ServerInstance(object):
             raise
 
         with open(self.wg_private_key_path, 'w') as privatekey_file:
+            os.chmod(self.wg_private_key_path, 0o600)
             privatekey_file.write(private_key)
 
         self.wg_private_key = private_key.strip()
@@ -1811,7 +1812,7 @@ class ServerInstance(object):
             )
 
     def connect_wg(self, wg_public_key, virt_address, virt_address6,
-            network_links, network_links6):
+            network_links, network_links6, preshared_key=None):
         allowed_ips = virt_address.split('/')[0] + '/32'
         if self.server.ipv6 and virt_address6:
             allowed_ips += ',' + virt_address6.split('/')[0] + '/128'
@@ -1822,18 +1823,41 @@ class ServerInstance(object):
         for network_link in network_links6:
             allowed_ips += ',' + network_link
 
+        args = [
+            'wg', 'set', self.interface_wg,
+            'peer', wg_public_key,
+        ]
+
+        psk_path = None
+        if preshared_key:
+            psk_path = os.path.join(
+                self._temp_path, WG_PSK_NAME % utils.rand_str(32))
+            args += ['preshared-key', psk_path]
+
+        args += [
+            'persistent-keepalive', '10',
+            'allowed-ips', allowed_ips,
+        ]
+
         try:
-            utils.check_output_logged([
-                'wg', 'set', self.interface_wg,
-                'peer', wg_public_key,
-                'persistent-keepalive', '10',
-                'allowed-ips', allowed_ips,
-            ])
+            if psk_path:
+                psk_fd = os.open(psk_path,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(psk_fd, 'w') as psk_file:
+                    psk_file.write(preshared_key + '\n')
+
+            utils.check_output_logged(args)
         except subprocess.CalledProcessError:
             logger.exception('Failed to add wg peer', 'server',
                 server_id=self.server.id,
             )
             raise
+        finally:
+            if psk_path:
+                try:
+                    os.remove(psk_path)
+                except OSError:
+                    pass
 
     def disconnect_wg(self, wg_public_key, reason=""):
         self.server.output.push_message('wg-client-kill "%s"' % reason)
@@ -1905,6 +1929,8 @@ class ServerInstance(object):
             host_networks=settings.local.host.local_networks,
             cur_timestamp=utils.now(),
             libipt=settings.vpn.lib_iptables,
+            kem=settings.vpn.kem,
+            kem_key=bool(self.server.auth_kem_public_key),
         )
 
         if self.server.dh_param_bits < 2048:
