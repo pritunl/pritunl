@@ -3,6 +3,7 @@ from pritunl.settings.group_mongo import SettingsGroupMongo
 class SettingsVpn(SettingsGroupMongo):
     group = 'vpn'
     fields = {
+        'kem': True,
         'ipv6': True,
         'ipv6_route_all': True,
         'lib_iptables': False,
