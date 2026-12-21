@@ -23,6 +23,12 @@
     <span class="selector-inner glyphicon glyphicon-ok"></span>
   </div>
 </div>
+<div class="local-otp-auth-toggle toggle-form form-group">
+  <label>Enable Local Two-Step Authentication</label>
+  <div class="selector <%= local_otp_auth ? 'selected' : '' %> no-select" data-toggle="tooltip" title="Enable local two-step authentication with code generated from command run on server. This makes SSH access required to login as the administrator.">
+    <span class="selector-inner glyphicon glyphicon-ok"></span>
+  </div>
+</div>
 <div class="auth-api-toggle toggle-form form-group">
   <label>Enable Token Authentication</label>
   <div class="selector <%= auth_api ? 'selected' : '' %> no-select" data-toggle="tooltip" title="Enable authentication with an api token.">
