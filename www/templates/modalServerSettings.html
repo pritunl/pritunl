@@ -64,6 +64,12 @@
         <span class="selector-inner glyphicon glyphicon-ok"></span>
       </div>
     </div>
+    <div class="sso-webauth-toggle toggle-form form-group" <%= sso_auth ? '' : 'style="display: none;"' %>>
+      <label>Single Sign-On Mobile Support</label>
+      <div class="selector <%= sso_webauth ? 'selected' : '' %> no-select" data-toggle="tooltip" title="Allow third-party OpenVPN clients that support web authentication to authenticate with the single sign-on provider">
+        <span class="selector-inner glyphicon glyphicon-ok"></span>
+      </div>
+    </div>
     <div class="bypass-sso-auth-toggle toggle-form form-group">
       <label>Bypass Single Sign-On</label>
       <div class="selector <%= bypass_sso_auth ? 'selected' : '' %> no-select" data-toggle="tooltip" title="Disable single sign-on verification to allow connections during single sign-on outage. Requires device authentication.">
