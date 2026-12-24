@@ -269,8 +269,7 @@ class Host(mongo.MongoObject):
         response = self.collection.update_one({
             '_id': self.id,
             'status': AVAILABLE,
-            'active': False,
-            'active': {'$ne': False},
+            'active': {'$ne': True},
         }, {'$set': {
             'active': True,
         }})
