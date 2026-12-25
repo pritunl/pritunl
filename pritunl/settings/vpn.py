@@ -35,6 +35,7 @@ class SettingsVpn(SettingsGroupMongo):
         'firewall_connect_timeout': 180,
         'sso_token_ttl': 300,
         'sso_webauth_timeout': 180,
+        'sso_webauth_cache_timeout': 259200,
         'drop_permissions': False,
         'bandwidth_update_rate': 15,
         'tls_mode': 'tls-auth',
