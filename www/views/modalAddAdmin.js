@@ -17,6 +17,7 @@ define([
       return _.extend({
         'click .super-user-toggle': 'onSuperSelect',
         'click .otp-auth-toggle': 'onOtpAuthSelect',
+        'click .local-otp-auth-toggle': 'onLocalOtpAuthSelect',
         'click .auth-api-toggle': 'onAuthSelect',
         'click .auth-token input, .auth-secret input': 'onClickInput'
       }, ModalAddAdminView.__super__.events);
@@ -58,6 +59,21 @@ define([
     onOtpAuthSelect: function() {
       this.setOtpAuthSelect(!this.getOtpAuthSelect());
     },
+    getLocalOtpAuthSelect: function() {
+      return this.$('.local-otp-auth-toggle .selector').hasClass('selected');
+    },
+    setLocalOtpAuthSelect: function(state) {
+      if (state) {
+        this.$('.local-otp-auth-toggle .selector').addClass('selected');
+        this.$('.local-otp-auth-toggle .selector-inner').show();
+      } else {
+        this.$('.local-otp-auth-toggle .selector').removeClass('selected');
+        this.$('.local-otp-auth-toggle .selector-inner').hide();
+      }
+    },
+    onLocalOtpAuthSelect: function() {
+      this.setLocalOtpAuthSelect(!this.getLocalOtpAuthSelect());
+    },
     getAuthSelect: function() {
       return this.$('.auth-api-toggle .selector').hasClass('selected');
     },
@@ -84,6 +100,7 @@ define([
       var yubikeyId = this.$('.yubikey-id input').val();
       var superUser = this.getSuperSelect();
       var otpAuth = this.getOtpAuthSelect();
+      var localOtpAuth = this.getLocalOtpAuthSelect();
       var authApi = this.getAuthSelect();
 
       if (!username) {
@@ -102,6 +119,7 @@ define([
         yubikey_id: yubikeyId,
         super_user: superUser,
         otp_auth: otpAuth,
+        local_otp_auth: localOtpAuth,
         auth_api: authApi,
         token: null,
         secret: null
