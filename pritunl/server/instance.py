@@ -1724,12 +1724,12 @@ class ServerInstance(object):
             )
             raise
 
-        if self.server.mss_fix:
+        if self.server.tun_mtu:
             try:
                 utils.check_call_silent([
                     'ip', 'link',
                     'set', 'dev', self.interface_wg,
-                    'mtu', '%s' % self.server.mss_fix,
+                    'mtu', '%s' % self.server.tun_mtu,
                 ])
             except subprocess.CalledProcessError:
                 pass
