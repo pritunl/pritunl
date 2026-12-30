@@ -124,6 +124,8 @@ define([
       var natNetmap = this.$('.nat-netmap input').val();
       var netGateway = this.getNetGatewaySelect();
       var routeAd = this.getRotueAdSelect();
+      var routeAdResource = this.$(
+        '.route-advertisement-resource input').val().split(',');
 
       metric = metric ? parseInt(metric, 10) : null;
 
@@ -137,6 +139,7 @@ define([
         nat_netmap: natNetmap,
         net_gateway: netGateway,
         advertise: routeAd,
+        advertise_resource: routeAdResource,
         server: server
       }, {
         success: function() {
