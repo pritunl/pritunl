@@ -21,6 +21,7 @@ define([
       this.model = new ServerModel({
         'name': '',
         'network': this._get_free_network(),
+        'network_wg': this._get_free_network(),
         'port': this._get_free_port(),
         'protocol': 'udp',
         'dh_param_bits': 2048,
