@@ -304,6 +304,9 @@ def upsert_indexes():
         background=True, expireAfterSeconds=600)
     upsert_index('server_sso_tokens', 'timestamp',
         background=True, expireAfterSeconds=600)
+    upsert_index('server_sso_webauth_cache', 'timestamp',
+        background=True,
+        expireAfterSeconds=settings.vpn.sso_webauth_cache_timeout)
     upsert_index('sso_push_cache', 'timestamp',
         background=True, expireAfterSeconds=settings.app.sso_cache_timeout)
     upsert_index('sso_client_cache', 'timestamp',
@@ -443,6 +446,7 @@ def setup_mongo():
         'yubikey': 2,
         'key_tokens': 2,
         'server_sso_tokens': 2,
+        'server_sso_webauth_cache': 2,
         'sso_tokens': 2,
         'sso_push_cache': 2,
         'sso_client_cache': 2,

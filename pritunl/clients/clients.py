@@ -39,6 +39,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 
 _limiter = limiter.Limiter('vpn', 'peer_limit', 'peer_limit_timeout')
+_webauth_cache_prefix = 'PWA1'
 
 class Clients(object):
     def __init__(self, svr, instance, instance_com):
@@ -1083,6 +1084,12 @@ class Clients(object):
                 if conf_line:
                     self.instance_com.push_output('  ' + conf_line)
 
+        webauth_cache_token = client_data.get('sso_webauth_cache_token')
+        if webauth_cache_token and not reauth:
+            client_conf += 'push "auth-token %s"\n' % webauth_cache_token
+            client_conf += 'push "auth-token-user %s"\n' % (
+                base64.b64encode(str(user_id).encode()).decode())
+
         self.instance_com.send_client_auth(client_id, key_id, client_conf)
 
     def allow_client_wg(self, user, org, wg_public_key, platform, client_ver,
@@ -1400,6 +1407,14 @@ class Clients(object):
             _, password = password.split('<%=AUTH_TOKEN=%>')
             password = password or None
 
+        if password and password.startswith(_webauth_cache_prefix) and \
+                not has_token:
+            if not client_data.get('ovpn_sso_token') and \
+                    self.sso_webauth_cache_check(user_id, password):
+                client_data['sso_webauth_cache_token'] = password
+                sso_token = self.sso_webauth_connect_token(user_id)
+            password = None
+
         if client_data.get('ovpn_sso_token'):
             sso_token = client_data['ovpn_sso_token']
 
@@ -1582,11 +1597,11 @@ class Clients(object):
         except:
             pass
 
-    def sso_webauth_approve(self, client_data):
+    def sso_webauth_connect_token(self, user_id):
         sso_token = utils.rand_str(32)
 
         messenger.publish('tokens', 'authorized', extra={
-            'user_id': client_data['user_id'],
+            'user_id': user_id,
             'server_id': self.server.id,
             'token': sso_token,
         })
@@ -1594,13 +1609,52 @@ class Clients(object):
         tokens_collection = mongo.get_collection('server_sso_tokens')
         tokens_collection.insert_one({
             '_id': sso_token,
-            'user_id': client_data['user_id'],
+            'user_id': user_id,
             'server_id': self.server.id,
             'stage': 'connect',
             'timestamp': utils.now(),
         })
+        return sso_token
 
-        client_data['ovpn_sso_token'] = sso_token
+    def sso_webauth_cache_check(self, user_id, cache_token):
+        cache_ttl = settings.vpn.sso_webauth_cache_timeout
+        if not cache_ttl or not self.server.sso_auth or \
+                not self.server.sso_webauth:
+            return False
+
+        doc = mongo.get_collection('server_sso_webauth_cache').find_one({
+            '_id': hashlib.sha256(cache_token.encode()).hexdigest(),
+        })
+        if not doc or doc['user_id'] != user_id or \
+                doc['server_id'] != self.server.id or \
+                not utils.time_diff(doc['timestamp'], cache_ttl):
+            return False
+
+        logger.info('Client sso web auth cached, skipping challenge',
+            'clients',
+            user_id=user_id,
+            server_name=self.server.name,
+        )
+
+        return True
+
+    def sso_webauth_cache_store(self, client_data):
+        if not settings.vpn.sso_webauth_cache_timeout:
+            return
+
+        cache_token = _webauth_cache_prefix + utils.rand_str(60)
+        mongo.get_collection('server_sso_webauth_cache').insert_one({
+            '_id': hashlib.sha256(cache_token.encode()).hexdigest(),
+            'user_id': client_data['user_id'],
+            'server_id': self.server.id,
+            'timestamp': utils.now(),
+        })
+        client_data['sso_webauth_cache_token'] = cache_token
+
+    def sso_webauth_approve(self, client_data):
+        self.sso_webauth_cache_store(client_data)
+        client_data['ovpn_sso_token'] = self.sso_webauth_connect_token(
+            client_data['user_id'])
         self.call_queue.put(self._connect, client_data, False)
 
     def connect_wg(self, user, org, wg_public_key, auth_password,
